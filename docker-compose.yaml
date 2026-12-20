@@ -90,6 +90,17 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
-
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard.Dockerfile
+    ports:
+      - "8501:8501"
+    environment:
+      LAKE_PATH: /lake
+    volumes:
+      - ./dashboard:/app
+      - ./lake:/lake:ro
+    restart: always
 volumes:
   postgres-db:
