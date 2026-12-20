@@ -7,6 +7,7 @@ import requests
 from airflow.sdk import dag, task
 
 LAKE_PATH = Path(os.environ.get("LAKE_PATH", "/opt/airflow/lake"))
+SPARK_JOBS = "/opt/airflow/spark"
 GHARCHIVE_URL = "https://data.gharchive.org/{date}-{hour}.json.gz"
 
 
@@ -51,9 +52,17 @@ def gharchive_hourly():
         tmp.replace(target)
         size_mb = target.stat().st_size / 1024 / 1024
         print(f"Saved {url} -> {target} ({size_mb:.1f} MB)")
-        return str(target)
+        return {"date": date_str, "hour": hour_start.hour}
 
-    download_hour()
+    @task.bash
+    def bronze_to_silver(partition: dict):
+        return (
+            "spark-submit --master 'local[2]' --driver-memory 1g "
+            f"{SPARK_JOBS}/bronze_to_silver.py "
+            f"--date {partition['date']} --hour {partition['hour']}"
+        )
+
+    bronze_to_silver(download_hour())
 
 
 gharchive_hourly()
