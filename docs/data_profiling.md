@@ -24,3 +24,12 @@ Silver profiled on 2026-12-20 over two hours of GH Archive data
 - Stars from `WatchEvent`, forks from `ForkEvent`.
 - Opened and merged pull requests, and opened and closed issues, from `action`.
 - Bot events counted separately. Contributor counts include humans only.
+
+- **Some fork events have no source repository.** 3 of 94,679 events on
+  2026-12-19 were `ForkEvent`s with `repo` missing, most likely because the
+  original repository was deleted or made private. These rows are moved to
+  `rejected/events/` with a `reject_reason` instead of reaching silver, since
+  they cannot be attributed to a repository.
+- **41 repositories appeared under more than one name** on 2026-12-19,
+  consistent with renames or transfers during the day. Kept as a warning,
+  not an error.

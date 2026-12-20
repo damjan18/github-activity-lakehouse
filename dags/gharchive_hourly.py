@@ -70,12 +70,35 @@ def gharchive_hourly():
             f"--hour {partition['hour']}",
         )
 
+    # checks run on data that will not change between attempts, so retrying only delays the alert
+    @task.bash(retries=0)
+    def check_silver(partition: dict):
+        return spark_submit(
+            "quality_checks.py",
+            "--layer silver",
+            f"--date {partition['date']}",
+            f"--hour {partition['hour']}",
+        )
+
     @task.bash
     def silver_to_gold(partition: dict):
         return spark_submit("silver_to_gold.py", f"--date {partition['date']}")
 
+    @task.bash(retries=0)
+    def check_gold(partition: dict):
+        return spark_submit(
+            "quality_checks.py",
+            "--layer gold",
+            f"--date {partition['date']}",
+        )
+
     partition = download_hour()
-    bronze_to_silver(partition) >> silver_to_gold(partition)
+    (
+        bronze_to_silver(partition)
+        >> check_silver(partition)
+        >> silver_to_gold(partition)
+        >> check_gold(partition)
+    )
 
 
 gharchive_hourly()
