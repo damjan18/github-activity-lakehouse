@@ -11,12 +11,20 @@ SPARK_JOBS = "/opt/airflow/spark"
 GHARCHIVE_URL = "https://data.gharchive.org/{date}-{hour}.json.gz"
 
 
+def spark_submit(script, *args):
+    return (
+        "spark-submit --master 'local[2]' --driver-memory 1g "
+        f"{SPARK_JOBS}/{script} " + " ".join(args)
+    )
+
+
 @dag(
     dag_id="gharchive_hourly",
     schedule="@hourly",
     start_date=datetime(2026, 12, 19, tzinfo=timezone.utc),
     catchup=False,
-    max_active_runs=2,
+    # gold rewrites a whole day, so two runs must never write it at once
+    max_active_runs=1,
     default_args={"retries": 6, "retry_delay": timedelta(minutes=10)},
     tags=["gharchive"],
 )
@@ -56,13 +64,18 @@ def gharchive_hourly():
 
     @task.bash
     def bronze_to_silver(partition: dict):
-        return (
-            "spark-submit --master 'local[2]' --driver-memory 1g "
-            f"{SPARK_JOBS}/bronze_to_silver.py "
-            f"--date {partition['date']} --hour {partition['hour']}"
+        return spark_submit(
+            "bronze_to_silver.py",
+            f"--date {partition['date']}",
+            f"--hour {partition['hour']}",
         )
 
-    bronze_to_silver(download_hour())
+    @task.bash
+    def silver_to_gold(partition: dict):
+        return spark_submit("silver_to_gold.py", f"--date {partition['date']}")
+
+    partition = download_hour()
+    bronze_to_silver(partition) >> silver_to_gold(partition)
 
 
 gharchive_hourly()
