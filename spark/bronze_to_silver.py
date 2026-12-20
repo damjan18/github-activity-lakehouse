@@ -1,5 +1,6 @@
 import argparse
 import os
+import shutil
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
@@ -28,6 +29,9 @@ EVENT_SCHEMA = StructType([
     StructField("created_at", StringType()),
 ])
 
+# a row without any of these cannot be attributed or counted correctly downstream
+REQUIRED_COLUMNS = ["event_type", "created_at", "actor_id", "repo_id", "repo_name"]
+
 
 def parse_args():
     parser = argparse.ArgumentParser()
@@ -39,8 +43,10 @@ def parse_args():
 def main():
     args = parse_args()
     hour = f"{args.hour:02d}"
-    source = f"{LAKE_PATH}/bronze/gharchive/date={args.date}/hour={hour}/events.json.gz"
-    target = f"{LAKE_PATH}/silver/events/date={args.date}/hour={hour}"
+    partition = f"date={args.date}/hour={hour}"
+    source = f"{LAKE_PATH}/bronze/gharchive/{partition}/events.json.gz"
+    target = f"{LAKE_PATH}/silver/events/{partition}"
+    rejected_target = f"{LAKE_PATH}/rejected/events/{partition}"
 
     spark = (
         SparkSession.builder
@@ -49,6 +55,7 @@ def main():
         .config("spark.sql.shuffle.partitions", "4")
         .getOrCreate()
     )
+    spark.sparkContext.setLogLevel("WARN")
 
     raw = spark.read.schema(EVENT_SCHEMA).json(source)
     raw_count = raw.count()
@@ -70,14 +77,35 @@ def main():
             F.col("org.login").alias("org_login"),
             F.col("payload").alias("payload_json"),
         )
+    ).cache()
+
+    is_valid = F.lit(True)
+    for column in REQUIRED_COLUMNS:
+        is_valid = is_valid & F.col(column).isNotNull()
+
+    valid = events.filter(is_valid)
+    rejected = events.filter(~is_valid).withColumn(
+        "reject_reason",
+        F.concat_ws(", ", *[
+            F.when(F.col(column).isNull(), F.lit(f"missing {column}"))
+            for column in REQUIRED_COLUMNS
+        ]),
     )
 
     # one hour is small, so a single file avoids thousands of tiny ones later
-    events.coalesce(1).write.mode("overwrite").parquet(target)
-
+    valid.coalesce(1).write.mode("overwrite").parquet(target)
     written = spark.read.parquet(target).count()
-    print(f"Read {raw_count} raw events, wrote {written} to {target} "
-          f"({raw_count - written} duplicates or invalid rows removed)")
+
+    # rerunning an hour must not leave rejected rows from an earlier run behind
+    rejected_count = rejected.count()
+    if rejected_count > 0:
+        rejected.coalesce(1).write.mode("overwrite").parquet(rejected_target)
+    elif os.path.exists(rejected_target):
+        shutil.rmtree(rejected_target)
+
+    duplicates = raw_count - written - rejected_count
+    print(f"Read {raw_count} raw events: wrote {written} to silver, "
+          f"rejected {rejected_count}, dropped {duplicates} duplicates or rows without id")
 
     spark.stop()
 

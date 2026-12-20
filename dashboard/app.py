@@ -1,4 +1,5 @@
 import os
+import altair as alt
 
 import duckdb
 import streamlit as st
@@ -66,24 +67,36 @@ with left:
         select
             hour,
             case when is_bot then 'Bots' else 'Humans' end as actor,
-            sum(events) as events
+            sum(events)::bigint as events
         from {table(HOURLY)}
         where date = '{selected}'
         group by all
         order by hour
     """)
-    st.bar_chart(hourly.pivot(index="hour", columns="actor", values="events").fillna(0))
+    st.altair_chart(
+        alt.Chart(hourly).mark_bar().encode(
+            x=alt.X("hour:O", title="Hour (UTC)", axis=alt.Axis(labelAngle=0)),
+            y=alt.Y("events:Q", title="Events", stack="zero"),
+            color=alt.Color("actor:N", title=None, legend=alt.Legend(orient="top")),
+            tooltip=["hour", "actor", "events"],
+        ).properties(height=340)
+    )
 
 with right:
     st.subheader("Events by type")
     by_type = query(f"""
-        select event_type, sum(events) as events
+        select event_type, sum(events)::bigint as events
         from {table(HOURLY)}
         where date = '{selected}'
         group by all
-        order by events desc
     """)
-    st.bar_chart(by_type.set_index("event_type"))
+    st.altair_chart(
+        alt.Chart(by_type).mark_bar().encode(
+            x=alt.X("events:Q", title="Events"),
+            y=alt.Y("event_type:N", sort="-x", title=None),
+            tooltip=["event_type", "events"],
+        ).properties(height=340)
+    )
 
 st.subheader("Top repositories")
 rankings = {
